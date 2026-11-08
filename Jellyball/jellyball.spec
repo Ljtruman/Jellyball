@@ -162,6 +162,7 @@ hiddenimports = [
     "espn_schedule",
     "motorsport_schedule",
     "motorsport_terms",
+    "recording_overrun",
     "alerts",
     "updates",
     "legacy_proxy",

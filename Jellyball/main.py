@@ -90,6 +90,7 @@ from failover import (
 from channels import enforce_scheduled_disables
 import diaglog
 import network_games
+import recording_overrun
 import provider_settings
 import epg
 from tunables import _load_tunable_overrides
@@ -170,6 +171,7 @@ async def lifespan(app: FastAPI):
     catalog.set_enabled_optional_groups(get_setting(OPTIONAL_GROUPS_SETTING, ""))
     _spawn_background_task(update_check_loop(), "update check")
     _spawn_background_task(network_games.watch_loop(), "network game watch")
+    _spawn_background_task(recording_overrun.overrun_watch_loop(), "series recording overrun watch")
     _spawn_background_task(provider_tools.provider_selftest_loop(), "nightly provider self-test")
     stream_state.clear()
     _TEAM_SCRAPE_TASKS.clear()

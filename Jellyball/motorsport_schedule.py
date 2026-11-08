@@ -20,7 +20,7 @@ dated request only returns the calendar entries inside its date range.
 import os
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -55,6 +55,19 @@ CURRENT_SESSION_GRACE = timedelta(hours=1)
 # (the calendar gives the weekend, sessions can start the day before).
 SEASON_OPEN_MARGIN = timedelta(days=7)
 
+# Live session state. ESPN gives a start time but no end: a session's stop is
+# its start plus an assumed length (Series.session_kinds), and red flags or
+# rain push the real end hours past it. While ESPN still reports a session as
+# in progress (status type state "in", which it keeps through "Rain Delay"),
+# its stop is pushed to LIVE_EXTENSION from now, so the channel keeps its
+# stream window and recordings can be continued (recording_overrun).
+LIVE_STATE_CACHE_SECONDS = 60.0
+LIVE_EXTENSION = timedelta(minutes=30)
+# Never extend a session that started longer ago than this: a status stuck on
+# "in" must not keep the channel live forever.
+LIVE_SESSION_CAP = timedelta(hours=5)
+STATE_IN_PROGRESS = "in"
+
 
 @dataclass(frozen=True)
 class Session:
@@ -72,6 +85,7 @@ class Session:
     city: str = ""
     country: str = ""
     place: str = ""  # motorsport_terms.F1_ROUNDS key, "" when unknown
+    state: str = ""  # ESPN status type state: "pre", "in" or "post" ("" unknown)
 
     @property
     def title(self) -> str:
@@ -176,6 +190,7 @@ def parse_series_sessions(series: Series, data: object) -> List[Session]:
             if start is None:
                 continue
             code = str(_as_dict(comp.get("type")).get("abbreviation") or "").strip()
+            status_type = _as_dict(_as_dict(comp.get("status")).get("type"))
             sessions.append(Session(
                 series=series.key,
                 event_id=str(event.get("id") or ""),
@@ -189,6 +204,7 @@ def parse_series_sessions(series: Series, data: object) -> List[Session]:
                 city=_place_label(address.get("city")),
                 country=_place_label(address.get("country")),
                 place=round_place(event_name),
+                state=str(status_type.get("state") or "").strip().lower(),
             ))
     sessions.sort(key=lambda session: (session.start, session.code))
     return sessions
@@ -282,6 +298,57 @@ async def fetch_series_season(series_key: str) -> Optional[Tuple[datetime, datet
     return season
 
 
+_LIVE_CACHE: Dict[str, Tuple[float, Optional[Dict[Tuple[str, str], str]]]] = {}
+
+
+async def fetch_live_states(series_key: str) -> Optional[Dict[Tuple[str, str], str]]:
+    """{(event_id, session code): ESPN state} for sessions from yesterday to
+    tomorrow, at most LIVE_STATE_CACHE_SECONDS old (the schedule cache is
+    20 minutes, too slow to see a session end). None when the lookup failed."""
+    series = SERIES_BY_KEY.get(series_key)
+    if series is None:
+        return None
+    cached = _LIVE_CACHE.get(series.key)
+    if cached is not None and time.monotonic() < cached[0]:
+        return cached[1]
+    today = datetime.now(timezone.utc).date()
+    url = (f"{ESPN_SITE_API}/{series.espn_sport}/{series.espn_league}/scoreboard"
+           f"?dates={today - timedelta(days=1):%Y%m%d}-{today + timedelta(days=1):%Y%m%d}")
+    data = await _get_json(url, f"{series.key} live state")
+    states: Optional[Dict[Tuple[str, str], str]] = None
+    if isinstance(data, dict) and isinstance(data.get("events", []), list):
+        states = {(s.event_id, s.code): s.state for s in parse_series_sessions(series, data)}
+    ttl = LIVE_STATE_CACHE_SECONDS if states is not None else _FAILURE_CACHE_SECONDS / 2
+    _LIVE_CACHE[series.key] = (time.monotonic() + ttl, states)
+    return states
+
+
+def session_in_progress(session: Session, states: Optional[Dict[Tuple[str, str], str]], now: datetime) -> bool:
+    """ESPN says `session` is still running, and it started under
+    LIVE_SESSION_CAP ago."""
+    if not states or states.get((session.event_id, session.code)) != STATE_IN_PROGRESS:
+        return False
+    return session.start <= now < session.start + LIVE_SESSION_CAP
+
+
+def extend_live_sessions(
+    sessions: Tuple[Session, ...], states: Optional[Dict[Tuple[str, str], str]], now: datetime
+) -> Tuple[Session, ...]:
+    """`sessions` with every session still in progress past (or within
+    LIVE_EXTENSION of) its assumed stop given a stop LIVE_EXTENSION from now."""
+    return tuple(
+        replace(session, stop=now + LIVE_EXTENSION)
+        if session_in_progress(session, states, now) and session.stop < now + LIVE_EXTENSION else session
+        for session in sessions
+    )
+
+
+def _maybe_live(sessions: Tuple[Session, ...], now: datetime) -> bool:
+    """Any session that has started and could still be running: only then is
+    the live state worth a request."""
+    return any(s.start <= now < s.start + LIVE_SESSION_CAP for s in sessions)
+
+
 def cached_series_sessions(series_key: str) -> Tuple[Session, ...]:
     """The last successfully fetched sessions, even past their cache lifetime
     (the guide and dashboard read this without fetching; a stale list beats an
@@ -333,7 +400,10 @@ async def fetch_series_schedule(series_key: str) -> Tuple[Optional[datetime], Op
     sessions, ok = await fetch_series_sessions(series_key)
     if not ok:
         return None, None, False
-    session = current_or_next_session(sessions, datetime.now(timezone.utc))
+    now = datetime.now(timezone.utc)
+    if _maybe_live(sessions, now):
+        sessions = extend_live_sessions(sessions, await fetch_live_states(series_key), now)
+    session = current_or_next_session(sessions, now)
     if session is None:
         return None, None, True
     return session.start, session.stop, True

@@ -14,7 +14,7 @@ import re
 import time
 import urllib.parse
 from dataclasses import dataclass
-from typing import Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import httpx
 
@@ -142,16 +142,20 @@ async def fetch_public_info(client: httpx.AsyncClient, base: str) -> dict:
 
 
 async def _authed_request(
-    client: httpx.AsyncClient, method: str, url: str, api_key: str, base_key: str
+    client: httpx.AsyncClient, method: str, url: str, api_key: str, base_key: str, body: Any = None
 ) -> Tuple[httpx.Response, str]:
     """Send with the header style that last worked; if Jellyfin answers 401/403,
-    retry once with the other style. Returns the response and the style used."""
+    retry once with the other style. Returns the response and the style used.
+    `body`, when given, is sent as JSON."""
     first = _PREFERRED_AUTH.get(base_key, AUTH_MODERN)
     order = (first, AUTH_LEGACY if first == AUTH_MODERN else AUTH_MODERN)
     response: Optional[httpx.Response] = None
     mode = first
     for mode in order:
-        response = await client.request(method, url, headers=auth_headers(mode, api_key))
+        if body is None:
+            response = await client.request(method, url, headers=auth_headers(mode, api_key))
+        else:
+            response = await client.request(method, url, headers=auth_headers(mode, api_key), json=body)
         if response.status_code not in (401, 403):
             _PREFERRED_AUTH[base_key] = mode
             break
@@ -204,6 +208,34 @@ async def _run_refresh(
             task_id = ""
             continue
         return _status_failure(response.status_code, "trigger", mode)
+
+
+async def api_request(cfg: dict, method: str, path: str, body: Any = None) -> Optional[Any]:
+    """One authenticated Jellyfin API call: the decoded JSON reply, {} for an
+    empty 2xx reply, or None when the integration is not configured or the
+    call failed (logged without the key). `cfg` is alerts.get_jellyfin_config()."""
+    base = _validate_upstream_url(str(cfg.get("jellyfin_url") or ""), allow_private=True)
+    api_key = str(cfg.get("jellyfin_api_key") or "").strip()
+    if not base or not api_key or any(ch in api_key for ch in '"\\\r\n'):
+        return None
+    base = base.rstrip("/")
+    try:
+        async with _make_client() as client:
+            response, _ = await _authed_request(
+                client, method, base + path, api_key, urllib.parse.urlsplit(base).netloc.lower(), body,
+            )
+    except httpx.HTTPError as exc:
+        LOGGER.warning("Jellyfin %s %s failed: %s", method, path.split("?")[0], _describe_error(exc, base))
+        return None
+    if not 200 <= response.status_code < 300:
+        LOGGER.warning("Jellyfin %s %s answered HTTP %s", method, path.split("?")[0], response.status_code)
+        return None
+    if not response.content:
+        return {}
+    try:
+        return response.json()
+    except ValueError:
+        return None
 
 
 async def refresh_guide(cfg: dict) -> RefreshResult:
