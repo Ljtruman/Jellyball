@@ -17,7 +17,11 @@ logged and shown on the dashboard's Providers card.
   `False` for a provider that only lists 24/7 linear channels so team channels
   never search it), and
   `async search(query_or_terms, *, browser=None, http_client=None)` returning
-  a list of `StreamDict`.
+  a list of `StreamDict`. Optionally
+  `async refresh_stream(stream, *, http_client)`: when a playing stream's
+  playlist answers 401/403 (an expired URL token), return the fields to update
+  (usually a new `url` for the same source) and playback continues without a
+  rescrape; return `None` (the default) and the channel is rescraped as before.
 - `Provider.series_sections` (optional, default `{}`): index pages scanned only
   when searching for a motorsport series, by series key, e.g.
   `{"f1": ["/f1-streams"]}`. Paths are relative to `base_url`; an absolute URL

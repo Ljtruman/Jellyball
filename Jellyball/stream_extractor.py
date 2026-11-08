@@ -22,6 +22,8 @@ from playwright.async_api import Browser, Page
 from cpu_pool import run_cpu
 from network_safety import validate_http_url, validate_http_url_async, bounded_int
 from ts_normalize import find_ts_start
+from segment_unwrap import looks_packed
+import sealed_playlist
 from hls_session import parse_master_playlist, segment_identity
 
 LOGGER = logging.getLogger("jellyball.stream_extractor")
@@ -591,6 +593,9 @@ async def verify_stream_live(
         # on image magic bytes.
         if find_ts_start(sample) >= 0:
             return True
+        if looks_packed(sample):
+            # MPEG-TS packed inside an image; the session unpacks it.
+            return True
         if content_type.startswith("image/") or sample.startswith((b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"RIFF")):
             return False
         if sample[:1] == b"<":
@@ -733,6 +738,13 @@ async def verify_stream_live(
             if not media_uri:
                 why("empty_playlist")
                 return False
+            if not is_master and sealed_playlist.looks_sealed(text):
+                key = sealed_playlist.key_for_url(effective_url)
+                opened = sealed_playlist.unseal_playlist(text, key) if key is not None else None
+                if opened is None:
+                    why("sealed_playlist")
+                    return False
+                media_uri = _last_playlist_uri(opened)
             if not _playlist_is_fresh(text, is_master):
                 why("stale_playlist")
                 return False
