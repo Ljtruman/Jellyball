@@ -12,6 +12,7 @@ from playwright.async_api import Browser
 from config import _log_failure, _upstream_media_headers, LOGGER
 from network_safety import safe_get
 import provider_telemetry as telemetry
+import sealed_playlist
 import stream_language
 from stream_extractor import DEFAULT_USER_AGENT, make_soup, playwright_page
 from sports_matcher import clean_sports_text, get_team_search_terms
@@ -61,6 +62,25 @@ def _playlist_token_request(playlist_url: str) -> Optional[tuple[str, dict]]:
     if parts.scheme != "https" or not parts.netloc or not match:
         return None
     return f"https://{parts.netloc}/api/playlist-token", {"slug": match.group(1)}
+
+
+def _is_token_api_response(status: int, url: str) -> bool:
+    """The player's token API answer, which also carries the key its media
+    playlist's segment URIs are sealed with."""
+    parts = urllib.parse.urlsplit(url or "")
+    return status == 200 and parts.scheme == "https" and parts.path == "/api/playlist-token"
+
+
+def _remember_token_key(body) -> Optional[str]:
+    """Remember the segment key from a token API body; returns the token
+    when the body is well-formed (with or without a key)."""
+    token = body.get("token") if isinstance(body, dict) else None
+    if not isinstance(token, str) or not _TOKEN_RE.match(token):
+        return None
+    key = body.get("k")
+    if isinstance(key, str) and key:
+        sealed_playlist.remember_key(token, key)
+    return token
 
 
 def _with_playlist_token(playlist_url: str, token: str) -> str:
@@ -157,6 +177,12 @@ class DaddyLiveScraper(HtmlAggregatorProvider):
             async with playwright_page(browser, user_agent=DEFAULT_USER_AGENT) as page:
                 pending: List[asyncio.Future] = []
 
+                async def remember_key(response) -> None:
+                    try:
+                        _remember_token_key(await response.json())
+                    except Exception:
+                        pass
+
                 async def record(response) -> None:
                     request = response.request
                     url = response.url
@@ -187,7 +213,9 @@ class DaddyLiveScraper(HtmlAggregatorProvider):
                         resource_type = response.request.resource_type
                     except Exception:
                         resource_type = ""
-                    if _is_player_playlist_response(resource_type, response.status, response.url):
+                    if _is_token_api_response(response.status, response.url):
+                        pending.append(asyncio.ensure_future(remember_key(response)))
+                    elif _is_player_playlist_response(resource_type, response.status, response.url):
                         pending.append(asyncio.ensure_future(record(response)))
 
                 page.on("response", on_response)
@@ -242,8 +270,8 @@ class DaddyLiveScraper(HtmlAggregatorProvider):
             body = response.json()
         except ValueError:
             return None
-        token = body.get("token") if isinstance(body, dict) else None
-        if not isinstance(token, str) or not _TOKEN_RE.match(token):
+        token = _remember_token_key(body)
+        if token is None:
             return None
         return {"url": _with_playlist_token(url, token)}
 

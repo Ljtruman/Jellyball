@@ -36,7 +36,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Awaitable, Callable, Deque, Dict, List, Optional, Tuple, TYPE_CHECKING
 
-from segment_unwrap import PNG_SIGNATURE, unwrap_image_segment
+import sealed_playlist
+from segment_unwrap import needs_unwrap, unwrap_segment
 from ts_normalize import TsNormalizer, find_ts_start
 import engine_stats
 
@@ -1009,6 +1010,17 @@ class ChannelSession:
                 return None
         elif self.media_url is None:
             self.media_url = result.url
+        if sealed_playlist.looks_sealed(text):
+            key = sealed_playlist.key_for_url(result.url)
+            opened = sealed_playlist.unseal_playlist(text, key) if key is not None else None
+            if opened is None:
+                # Segment URIs sealed with a key we don't hold for this
+                # token: as unplayable as an expired token, so report it
+                # like a 403 and let the provider renew token and key.
+                self.last_playlist_status = 403
+                self.media_url = None
+                return None
+            text = opened
         playlist = parse_media_playlist(text, result.url)
         if playlist.has_map or audio_url:
             # fMP4/CMAF segments or a demuxed audio rendition: remux to local
@@ -1131,10 +1143,11 @@ class ChannelSession:
                 data = await task
                 if self.source is None:
                     return
-                if data is not None and data.startswith(PNG_SIGNATURE):
-                    # A segment packed inside a real image; plain TS behind a
-                    # fake image header is handled by find_ts_start below.
-                    data = await asyncio.to_thread(unwrap_image_segment, data) or data
+                if data is not None and needs_unwrap(data):
+                    # A segment packed inside a real image (or behind a gzip
+                    # marker); plain TS behind a fake image header is handled
+                    # by find_ts_start below.
+                    data = await asyncio.to_thread(unwrap_segment, data) or data
                 if data is not None and find_ts_start(data) < 0:
                     # One odd segment (an HTML error page served as 200, an
                     # ID3-only ad slate) is skipped like a failed download; only
