@@ -26,14 +26,13 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
-from config import _log_failure, LOGGER
+from config import ESPN_SITE_API, _log_failure, LOGGER
 from leagues import SERIES_BY_KEY, Series
 from motorsport_terms import F1_GRAND_PRIX_PLACES, series_search_terms
 from network_safety import bounded_float, safe_get
 import state
 
 
-ESPN_SITE_API = "https://site.api.espn.com/apis/site/v2/sports"
 
 SERIES_SCHEDULE_CACHE_SECONDS = bounded_float(
     os.getenv("SERIES_SCHEDULE_CACHE_SECONDS", "1200"), 1200.0, 60.0, 7200.0

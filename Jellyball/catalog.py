@@ -12,7 +12,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 import httpx
 
-from config import _log_failure, _safe_team_id, LOGGER
+from config import ESPN_SITE_API, _log_failure, _safe_team_id, LOGGER
 import state
 from leagues import (
     CATALOG_CATEGORIES,
@@ -73,7 +73,7 @@ async def _fetch_espn_directory(category: str, client: httpx.AsyncClient) -> Tup
     if not endpoint:
         return ()
     sport, league = endpoint
-    url = f"https://site.api.espn.com/apis/site/v2/sports/{sport}/{league}/teams"
+    url = f"{ESPN_SITE_API}/{sport}/{league}/teams"
     try:
         response = await safe_get(client, url, params={"limit": "1000"})
         if response is None or response.status_code != 200:

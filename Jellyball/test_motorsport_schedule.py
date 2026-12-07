@@ -28,7 +28,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures" / "espn"
 TWO_WEEKENDS = json.loads((FIXTURES / "f1_scoreboard_two_weekends.json").read_text(encoding="utf-8"))
 SPRINT_WEEKEND = json.loads((FIXTURES / "f1_scoreboard_sprint_weekend.json").read_text(encoding="utf-8"))
 SEASON = json.loads((FIXTURES / "f1_scoreboard_season.json").read_text(encoding="utf-8"))
-SCOREBOARD = "https://site.api.espn.com/apis/site/v2/sports/racing/f1/scoreboard"
+SCOREBOARD = "https://site.web.api.espn.com/apis/site/v2/sports/racing/f1/scoreboard"
 
 
 def utc(*args) -> datetime:

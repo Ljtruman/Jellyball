@@ -25,7 +25,7 @@ def _public_getaddrinfo(host, port, *args, **kwargs):
 
 
 NOW = datetime(2026, 10, 4, 18, 0, tzinfo=timezone.utc)
-ESPN_API = "https://site.api.espn.com/apis/site/v2/sports"
+ESPN_API = "https://site.web.api.espn.com/apis/site/v2/sports"
 
 
 class _FrozenDatetime(datetime):

@@ -178,7 +178,7 @@ class EspnScheduleContractTests(OfflineCase):
         self.assertTrue(ok)
         self.assertEqual(start, FAKE_NOW + timedelta(hours=48))
         self.assertEqual(stop - start, timedelta(hours=4))
-        self.assertEqual(str(seen[0].url), "https://site.api.espn.com/apis/site/v2/sports/football/nfl/teams/buf/schedule")
+        self.assertEqual(str(seen[0].url), "https://site.web.api.espn.com/apis/site/v2/sports/football/nfl/teams/buf/schedule")
 
     async def test_mls_uses_the_soccer_endpoint_and_duration_whatever_the_event_order(self):
         # ESPN lists this team's events newest first; the parser must not depend on order.

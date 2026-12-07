@@ -26,7 +26,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import httpx
 
-from config import _log_failure, LOGGER
+from config import ESPN_SITE_API, _log_failure, LOGGER
 from leagues import LEAGUES, OPTIONAL_LEAGUES
 from network_safety import bounded_float
 
@@ -152,7 +152,7 @@ async def refresh(client: Optional[httpx.AsyncClient] = None, force: bool = Fals
         http = client or state.SHARED_HTTP_CLIENT or httpx.AsyncClient(timeout=15.0)
         try:
             async def one(key: str, sport: str, league: str) -> List[Game]:
-                url = f"https://site.api.espn.com/apis/site/v2/sports/{sport}/{league}/scoreboard"
+                url = f"{ESPN_SITE_API}/{sport}/{league}/scoreboard"
                 try:
                     response = await http.get(url, params=_SCOREBOARD_PARAMS.get((sport, league), {}), timeout=15.0)
                     if response.status_code != 200:

@@ -16,7 +16,7 @@ import httpx
 
 from network_safety import bounded_float, safe_get
 
-from config import _log_failure, LOGGER
+from config import ESPN_SITE_API, _log_failure, LOGGER
 from leagues import schedule_league as _schedule_league
 import state
 
@@ -85,7 +85,7 @@ async def _fetch_espn_team_schedule_uncached(
     if schedule_league is None:
         return None, None, False
     sport, league = schedule_league.espn_sport, schedule_league.espn_league
-    url = f"https://site.api.espn.com/apis/site/v2/sports/{sport}/{league}/teams/{matched_slug}/schedule"
+    url = f"{ESPN_SITE_API}/{sport}/{league}/teams/{matched_slug}/schedule"
 
     now_utc = datetime.now(timezone.utc)
     game_duration = schedule_league.game_duration

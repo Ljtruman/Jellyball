@@ -72,6 +72,10 @@ USER_ENV_FILE = DATA_DIR / ".env"
 LOG_FILE = DATA_DIR / "jellyball.log"
 LOGGER = logging.getLogger("jellyball")
 
+# ESPN's public site API. site.api.espn.com answers 403 to many VPN/datacenter
+# exit IPs; site.web.api.espn.com serves the same JSON and is not blocked.
+ESPN_SITE_API = os.getenv("ESPN_SITE_API", "https://site.web.api.espn.com/apis/site/v2/sports").rstrip("/")
+
 # JELLYBALL_LOG_LEVEL=DEBUG turns on per-segment request lines, full tracebacks
 # for failures and other detail meant for troubleshooting; INFO is the default.
 _LEVEL_NAMES = {"DEBUG": logging.DEBUG, "INFO": logging.INFO, "WARNING": logging.WARNING, "ERROR": logging.ERROR}
