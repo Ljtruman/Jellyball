@@ -59,6 +59,8 @@ TUNABLES: List[Tunable] = [
             10, 3600, "EMERGENCY_SCRAPE_COOLDOWN"),
     Tunable("FAILOVER_ALERT_COOLDOWN", "Min seconds between failover alerts per channel", "Health & failover",
             float, 0, 86400, "FAILOVER_ALERT_COOLDOWN"),
+    Tunable("LOOKUP_FAILED_RESCRAPE_SECONDS", "Search every (s) while the schedule lookup fails", "Scraping",
+            float, 300, 86400, "LOOKUP_FAILED_RESCRAPE_SECONDS"),
     Tunable("HEALTHY_RESCRAPE_SECONDS", "Refresh standbys of healthy channels every (s)", "Scraping", float,
             300, 86400, "HEALTHY_RESCRAPE_SECONDS"),
     Tunable("MAX_STREAM_CANDIDATES", "Max stream candidates per channel", "Scraping", int, 1, 200,
