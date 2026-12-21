@@ -201,3 +201,43 @@ class FailoverRenewalTests(StateMixin, unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlayerPagesTests(unittest.TestCase):
+    """DaddyLive's watch page offers several players; the default one sits
+    behind a Cloudflare Turnstile check since December 2026, so Player 4
+    ("player") is tried first and the watch page itself last."""
+
+    def test_player_four_first_then_the_watch_page(self):
+        from plugins.builtin.daddylive import provider as dl
+
+        watch = "https://dlstreams.pk/watch.php?id=35"
+        with patch.object(dl, "PLAYER_PATHS", ("player", "stream")):
+            self.assertEqual(dl._player_pages(watch), ["https://dlstreams.pk/player/stream-35.php", watch])
+        with patch.object(dl, "PLAYER_PATHS", ("stream",)):
+            self.assertEqual(dl._player_pages(watch), [watch])
+        with patch.object(dl, "PLAYER_PATHS", ()):
+            self.assertEqual(dl._player_pages(watch), [watch])
+
+    def test_unreadable_watch_urls_keep_the_old_behaviour(self):
+        from plugins.builtin.daddylive import provider as dl
+
+        for url in ("https://dlstreams.pk/watch.php", "https://dlstreams.pk/watch.php?id=abc", "not a url"):
+            with self.subTest(url=url):
+                self.assertEqual(dl._player_pages(url), [url])
+
+    def test_the_first_player_with_a_playlist_wins(self):
+        from plugins.builtin.daddylive import provider as dl
+
+        provider = dl.DaddyLiveScraper()
+        calls = []
+
+        async def capture(browser, page_url, watch_url, score, title):
+            calls.append(page_url)
+            return [{"url": "https://cdn.example.test/x/index.m3u8"}] if "/player/" in page_url else []
+
+        with patch.object(dl, "PLAYER_PATHS", ("cast", "player", "stream")), \
+                patch.object(provider, "_capture_player_playlists", side_effect=capture):
+            result = asyncio.run(provider._extract_player_streams(None, "https://dlstreams.pk/watch.php?id=7", 90, "X"))
+        self.assertEqual(result, [{"url": "https://cdn.example.test/x/index.m3u8"}])
+        self.assertEqual(calls, ["https://dlstreams.pk/cast/stream-7.php", "https://dlstreams.pk/player/stream-7.php"])
