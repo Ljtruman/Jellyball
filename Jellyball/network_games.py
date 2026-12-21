@@ -172,6 +172,12 @@ async def refresh(client: Optional[httpx.AsyncClient] = None, force: bool = Fals
         return _GAMES
 
 
+def loaded_games() -> Optional[List[Game]]:
+    """Today's games from the last scoreboard refresh, or None before the first
+    one (unknown, as opposed to an empty list: no games today)."""
+    return list(_GAMES) if _LOADED_AT else None
+
+
 def _on_network(game: Game, key: str) -> bool:
     wanted = {name.casefold() for name in NETWORK_BROADCAST_NAMES.get(key, ())}
     return any(name.casefold() in wanted for name in game.networks)

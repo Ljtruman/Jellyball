@@ -13,6 +13,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Tuple
 import httpx
 
 from config import ESPN_SITE_API, _log_failure, _safe_team_id, LOGGER
+import network_games
 import state
 from leagues import (
     CATALOG_CATEGORIES,
@@ -436,6 +437,29 @@ def _channel_recording_due(tvg_id: str, data: dict, now: Optional[datetime] = No
     return padding is not None and _channel_around_game(data, current, lead=padding + RECORDING_LEAD)
 
 
+def _broadcast_network_listed(data: dict, around: bool, now: Optional[datetime] = None) -> Optional[bool]:
+    """For an over-the-air network that only shows the games it carries (ABC,
+    CBS, NBC, FOX, The CW, see network_games): listed on a day it carries a game
+    (game day), or while one is on (around the game). None when the channel is
+    not such a network or today's scoreboard is unknown: then the usual rules
+    apply, and an always-live channel stays listed."""
+    if network_games.AFFILIATE_FALLBACK or not network_games.is_broadcast_network(data):
+        return None
+    games = network_games.loaded_games()
+    if games is None:
+        return None
+    key = network_games.network_key(data) or ""
+    current = now or datetime.now(timezone.utc)
+    if around:
+        return network_games.game_for_network(key, games, now=current) is not None
+    today = _local_date(current)
+    return any(
+        network_games._on_network(game, key)
+        and (game.state == "in" or (game.state == "pre" and _local_date(game.start) <= today))
+        for game in games
+    )
+
+
 def _channel_listed(data: dict, now: Optional[datetime] = None, team_id: str = "") -> bool:
     """Whether a channel appears in the M3U playlist (Jellyfin's channel list)."""
     if _channel_is_off_season(data):
@@ -444,6 +468,9 @@ def _channel_listed(data: dict, now: Optional[datetime] = None, team_id: str = "
         return True
     if team_id and (IS_WATCHED(team_id) or _channel_recording_due(_channel_tvg_id(team_id, data), data, now)):
         return True
+    network = _broadcast_network_listed(data, around=LISTING_MODE == LISTING_AROUND, now=now)
+    if network is not None:
+        return network
     if LISTING_MODE == LISTING_GAME_DAY:
         return _channel_has_game_today(data, now)
     return _channel_around_game(data, now)
