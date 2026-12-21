@@ -292,6 +292,15 @@ async def fetch_series_season(series_key: str) -> Optional[Tuple[datetime, datet
         return cached[1]
     url = f"{ESPN_SITE_API}/{series.espn_sport}/{series.espn_league}/scoreboard"
     season = parse_series_season(await _get_json(url, f"{series.key} season"))
+    if season is not None and season[1] < datetime.now(timezone.utc):
+        # ESPN keeps listing a finished season for weeks while the next one's
+        # calendar is already there under its year: ask for that one, so the
+        # off-season says when the series resumes and the channel returns on time.
+        following = parse_series_season(
+            await _get_json(f"{url}?dates={season[1].year + 1}", f"{series.key} next season")
+        )
+        if following is not None and following[0] > season[1]:
+            season = following
     ttl = SERIES_SEASON_CACHE_SECONDS if season else _FAILURE_CACHE_SECONDS
     _SEASON_CACHE[series.key] = (time.monotonic() + ttl, season)
     return season

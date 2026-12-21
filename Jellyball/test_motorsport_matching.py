@@ -9,6 +9,7 @@ MotoGP, Moto2 and Moto3 rounds and the next F1 round."""
 import json
 import time
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -160,7 +161,12 @@ class CurrentRoundTermsTests(unittest.TestCase):
                                      search_terms=["formula 1"])
         bills = state.new_channel_state(name="Buffalo Bills", query="Bills", category="nfl",
                                         search_terms=["buffalo bills", "bills"])
-        f1_terms = failover._channel_search_terms(f1)
+        # The fixture's rounds are in November 2026: pin "now" inside them, or the
+        # test fails once the real date passes the last fixture session.
+        during = datetime(2026, 11, 7, 18, 30, tzinfo=timezone.utc)
+        with patch.object(failover, "current_search_terms",
+                          lambda key, now=None: ms.current_search_terms(key, now or during)):
+            f1_terms = failover._channel_search_terms(f1)
         self.assertIn("f1", f1_terms)
         self.assertGreater(len(f1_terms), 3)  # plus the current or next round's names
         self.assertEqual(failover._channel_search_terms(bills), ["buffalo bills", "bills"])
