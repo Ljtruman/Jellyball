@@ -241,3 +241,49 @@ class PlayerPagesTests(unittest.TestCase):
             result = asyncio.run(provider._extract_player_streams(None, "https://dlstreams.pk/watch.php?id=7", 90, "X"))
         self.assertEqual(result, [{"url": "https://cdn.example.test/x/index.m3u8"}])
         self.assertEqual(calls, ["https://dlstreams.pk/cast/stream-7.php", "https://dlstreams.pk/player/stream-7.php"])
+
+
+class ChallengeFrameTests(unittest.TestCase):
+    def test_a_cloudflare_frame_is_recognised(self):
+        from plugins.builtin.daddylive.provider import _challenge_frame
+
+        def page(*urls):
+            return SimpleNamespace(frames=[SimpleNamespace(url=u) for u in urls])
+
+        self.assertTrue(_challenge_frame(page("https://dlstreams.pk/stream/stream-35.php",
+                                              "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile")))
+        self.assertFalse(_challenge_frame(page("https://dlstreams.pk/player/stream-35.php", "https://wideiptv.top/daddy.php")))
+        self.assertFalse(_challenge_frame(SimpleNamespace()))  # no frames attribute: not a challenge
+
+
+class SearchBudgetTests(unittest.TestCase):
+    def test_a_search_with_streams_stops_before_the_engine_timeout(self):
+        from plugins.builtin.daddylive import provider as dl
+
+        provider = dl.DaddyLiveScraper()
+        matches = [(f"https://dlstreams.pk/watch.php?id={i}", 80, "Sky Sports Football UK") for i in (35, 3005, 4005)]
+        tried = []
+        clock = {"t": 0.0}
+
+        async def extract(browser, url, score, title):
+            tried.append(url)
+            clock["t"] += 20.0  # each channel page costs ~20 s
+            return [{"url": f"{url}#m3u8"}]
+
+        loop_time = lambda: clock["t"]  # noqa: E731
+
+        async def go():
+            loop = asyncio.get_running_loop()
+            with patch.object(loop, "time", loop_time), \
+                    patch.object(provider, "_find_matches", AsyncMock(return_value=matches)), \
+                    patch.object(provider, "_extract_player_streams", side_effect=extract), \
+                    patch.object(dl, "_verify_provider_streams", AsyncMock(side_effect=lambda s, c: s)), \
+                    patch.object(dl.scrapers, "PROVIDER_SEARCH_TIMEOUT", 45.0), \
+                    patch.object(dl.LOGGER, "info"):
+                return await provider.search(["sky sports football"], browser=SimpleNamespace(is_connected=lambda: True),
+                                             http_client=AsyncMock())
+
+        result = asyncio.run(go())
+        # 20 s, then 40 s > 0.6 x 45 s with streams in hand: the third page is skipped.
+        self.assertEqual(len(tried), 2)
+        self.assertEqual(len(result), 2)

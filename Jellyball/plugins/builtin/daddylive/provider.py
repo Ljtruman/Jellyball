@@ -18,6 +18,7 @@ from stream_extractor import DEFAULT_USER_AGENT, make_soup, playwright_page
 from sports_matcher import clean_sports_text, get_team_search_terms
 from plugins.sdk import HtmlAggregatorProvider, StreamDict
 
+import scrapers
 from scrapers import (
     _channel_term_matches,
     _is_non_english_channel,
@@ -29,6 +30,9 @@ from scrapers import (
 
 # How long, after nudging the player, to wait for its playlist response.
 PLAYLIST_WAIT_SECONDS = 15.0
+# Share of the engine's PROVIDER_SEARCH_TIMEOUT after which a search that has
+# verified streams returns them instead of trying more channel pages.
+SEARCH_BUDGET_SHARE = 0.6
 
 # The players a channel's watch page offers ("Player 1".."Player 7" are
 # /<path>/stream-<id>.php), tried in this order until one gives a playlist.
@@ -42,6 +46,14 @@ PLAYER_PATHS = tuple(
     if re.fullmatch(r"[a-z0-9_-]+", p.strip().lower())
 )
 _WATCH_ID_RE = re.compile(r"(?:^|&)id=(\d+)(?:&|$)")
+
+
+def _challenge_frame(page) -> bool:
+    """A Cloudflare challenge (Turnstile) is loaded in one of the page's frames."""
+    try:
+        return any("challenges.cloudflare.com" in (frame.url or "") for frame in page.frames)
+    except Exception:
+        return False
 
 
 def _player_pages(watch_url: str) -> List[str]:
@@ -284,6 +296,12 @@ class DaddyLiveScraper(HtmlAggregatorProvider):
                     await asyncio.sleep(0.5)
                     if pending:
                         await asyncio.gather(*pending, return_exceptions=True)
+                    if not streams and _challenge_frame(page):
+                        # A Turnstile check guards this player's playlist: waiting
+                        # out PLAYLIST_WAIT_SECONDS would only delay the next player.
+                        LOGGER.debug("DaddyLive: %s asks for a Cloudflare check; next player",
+                                     urllib.parse.urlsplit(page_url).path)
+                        break
                 if pending:
                     await asyncio.gather(*pending, return_exceptions=True)
         except Exception as exc:
@@ -347,7 +365,17 @@ class DaddyLiveScraper(HtmlAggregatorProvider):
             verified_streams: List[dict] = []
             rejected_in_a_row = 0
             candidates = matches[:8]
+            loop = asyncio.get_running_loop()
+            started = loop.time()
+            # Channel pages are tried one after another (~15-20 s each); the
+            # engine drops the whole result at PROVIDER_SEARCH_TIMEOUT, so once
+            # something verified is in hand, stop before that deadline.
+            budget = SEARCH_BUDGET_SHARE * scrapers.PROVIDER_SEARCH_TIMEOUT
             for position, (match_url, score, match_title) in enumerate(candidates):
+                if verified_streams and loop.time() - started > budget:
+                    LOGGER.info("provider %s: %d stream(s) after %.0fs; skipping the remaining %d match(es)",
+                                self.name, len(verified_streams), loop.time() - started, len(candidates) - position)
+                    break
                 streams = await self._extract_player_streams(browser, match_url, score, match_title)
                 verified = await _verify_provider_streams(streams, client)
                 if verified:
