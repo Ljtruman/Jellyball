@@ -30,9 +30,10 @@ from scrapers import (
 
 # How long, after nudging the player, to wait for its playlist response.
 PLAYLIST_WAIT_SECONDS = 15.0
-# Share of the engine's PROVIDER_SEARCH_TIMEOUT after which a search that has
-# verified streams returns them instead of trying more channel pages.
-SEARCH_BUDGET_SHARE = 0.6
+# Share of the engine's PROVIDER_SEARCH_TIMEOUT a search that already has
+# verified streams may spend before returning them (the engine drops the whole
+# result at the timeout).
+SEARCH_BUDGET_SHARE = 0.85
 
 # The players a channel's watch page offers ("Player 1".."Player 7" are
 # /<path>/stream-<id>.php), tried in this order until one gives a playlist.
@@ -372,11 +373,21 @@ class DaddyLiveScraper(HtmlAggregatorProvider):
             # something verified is in hand, stop before that deadline.
             budget = SEARCH_BUDGET_SHARE * scrapers.PROVIDER_SEARCH_TIMEOUT
             for position, (match_url, score, match_title) in enumerate(candidates):
-                if verified_streams and loop.time() - started > budget:
-                    LOGGER.info("provider %s: %d stream(s) after %.0fs; skipping the remaining %d match(es)",
-                                self.name, len(verified_streams), loop.time() - started, len(candidates) - position)
-                    break
-                streams = await self._extract_player_streams(browser, match_url, score, match_title)
+                if verified_streams:
+                    remaining = budget - (loop.time() - started)
+                    try:
+                        if remaining <= 0:
+                            raise asyncio.TimeoutError
+                        streams = await asyncio.wait_for(
+                            self._extract_player_streams(browser, match_url, score, match_title), remaining
+                        )
+                    except asyncio.TimeoutError:
+                        LOGGER.info("provider %s: %d stream(s) after %.0fs; skipping the remaining %d match(es)",
+                                    self.name, len(verified_streams), loop.time() - started,
+                                    len(candidates) - position)
+                        break
+                else:
+                    streams = await self._extract_player_streams(browser, match_url, score, match_title)
                 verified = await _verify_provider_streams(streams, client)
                 if verified:
                     verified_streams.extend(verified)
