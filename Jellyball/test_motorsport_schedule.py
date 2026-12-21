@@ -210,6 +210,30 @@ class SeasonTests(_CacheReset):
         with patch.object(catalog, "datetime", _frozen(utc(2026, 1, 15))):
             self.assertEqual(catalog._season_resume_label("f1"), "Mar 6")
 
+    def test_a_finished_season_looks_up_the_next_one(self):
+        following = json.loads(json.dumps(SEASON).replace('"2026-', '"2027-'))
+
+        def espn(request):
+            if request.url.params.get("dates") == "2027":
+                return httpx.Response(200, json=following, request=request)
+            return httpx.Response(200, json=SEASON, request=request)
+
+        (first, last), urls = _run(lambda: ms.fetch_series_season("f1"), espn, utc(2026, 12, 20))
+        self.assertEqual(urls, [SCOREBOARD, f"{SCOREBOARD}?dates=2027"])
+        self.assertEqual((first.date(), last.date()), (date(2027, 3, 6), date(2027, 12, 6)))
+        self.assertFalse(catalog.is_in_season("f1", date(2026, 12, 20)))
+        self.assertEqual(ms.series_resume_label("f1", date(2026, 12, 20)), "Mar 6")
+
+    def test_a_finished_season_stays_when_the_next_one_is_unknown(self):
+        def espn(request):
+            if request.url.params.get("dates"):
+                return httpx.Response(500, request=request)
+            return httpx.Response(200, json=SEASON, request=request)
+
+        (first, last), urls = _run(lambda: ms.fetch_series_season("f1"), espn, utc(2026, 12, 20))
+        self.assertEqual(len(urls), 2)
+        self.assertEqual((first.date(), last.date()), (date(2026, 3, 6), date(2026, 12, 6)))
+
     def test_season_is_cached(self):
         _, first = _run(lambda: ms.fetch_series_season("f1"), _json(SEASON), utc(2026, 11, 5))
         _, second = _run(lambda: ms.fetch_series_season("f1"), _json(SEASON), utc(2026, 11, 5))
